@@ -230,6 +230,21 @@ class SynapseClient:
         resp.raise_for_status()
         return resp.json()
 
+    # --- User threepids ---
+
+    async def update_user_threepids(self, user_id: str, threepids: list[dict]) -> dict:
+        return await self.create_or_update_user(user_id, {"threepids": threepids})
+
+    # --- Cross-signing ---
+
+    async def allow_cross_signing_replacement(self, user_id: str) -> dict:
+        resp = await self.post(
+            f"/_synapse/admin/v1/users/{user_id}/_allow_cross_signing_replacement_without_uia",
+            json={},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
     # --- Server ---
 
     async def server_version(self) -> dict:

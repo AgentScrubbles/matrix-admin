@@ -36,6 +36,10 @@ class CreateUserRequest(BaseModel):
     avatar_url: str | None = None
 
 
+class UpdateThreepidsRequest(BaseModel):
+    threepids: list[dict]
+
+
 class ResetPasswordRequest(BaseModel):
     new_password: str | None = None
 
@@ -136,6 +140,34 @@ async def reset_password(user_id: str, body: ResetPasswordRequest, request: Requ
     logger.info("Password reset for %s by %s (authentik: %s)", user_id, session["user_id"], authentik_user)
 
     return {"user_id": user_id, "new_password": new_password}
+
+
+@router.put("/users/{user_id:path}/threepids")
+async def update_threepids(user_id: str, body: UpdateThreepidsRequest, request: Request):
+    session = await get_current_session(request)
+    synapse = SynapseClient(session["access_token"])
+    result = await synapse.update_user_threepids(user_id, body.threepids)
+
+    authentik_user = request.headers.get("X-Authentik-Username", "unknown")
+    logger.info("Threepids updated for %s by %s (authentik: %s)", user_id, session["user_id"], authentik_user)
+
+    return result
+
+
+@router.post("/users/{user_id:path}/reset-cross-signing")
+async def reset_cross_signing(user_id: str, request: Request):
+    session = await get_current_session(request)
+    synapse = SynapseClient(session["access_token"])
+
+    try:
+        result = await synapse.allow_cross_signing_replacement(user_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="User has no cross-signing keys set up")
+
+    authentik_user = request.headers.get("X-Authentik-Username", "unknown")
+    logger.info("Cross-signing reset allowed for %s by %s (authentik: %s)", user_id, session["user_id"], authentik_user)
+
+    return result
 
 
 @router.post("/users/{user_id:path}/deactivate")

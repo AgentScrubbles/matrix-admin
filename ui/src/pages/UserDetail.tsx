@@ -20,6 +20,11 @@ const sectionStyle: React.CSSProperties = {
   boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
 };
 
+interface Threepid {
+  medium: string;
+  address: string;
+}
+
 interface Device {
   device_id: string;
   display_name: string;
@@ -38,12 +43,24 @@ export default function UserDetail() {
   const [deleteDeviceId, setDeleteDeviceId] = useState<string | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [generatingToken, setGeneratingToken] = useState(false);
+  const [threepids, setThreepids] = useState<Threepid[]>([]);
+  const [emailInput, setEmailInput] = useState("");
+  const [savingEmail, setSavingEmail] = useState(false);
+  const [emailMsg, setEmailMsg] = useState<string | null>(null);
+  const [crossSigningOpen, setCrossSigningOpen] = useState(false);
+  const [crossSigningResult, setCrossSigningResult] = useState<string | null>(null);
 
   const uid = decodeURIComponent(userId || "");
 
   useEffect(() => {
     if (!uid) return;
-    api.get<Record<string, unknown>>(`/users/${encodeURIComponent(uid)}`).then(setUser).catch(() => navigate("/users"));
+    api.get<Record<string, unknown>>(`/users/${encodeURIComponent(uid)}`).then((u) => {
+      setUser(u);
+      const pids = (u.threepids as Threepid[]) || [];
+      setThreepids(pids);
+      const email = pids.find((p) => p.medium === "email");
+      setEmailInput(email?.address || "");
+    }).catch(() => navigate("/users"));
   }, [uid, navigate]);
 
   useEffect(() => {
@@ -77,6 +94,38 @@ export default function UserDetail() {
       alert(err instanceof Error ? err.message : "Failed to generate token");
     } finally {
       setGeneratingToken(false);
+    }
+  };
+
+  const handleSaveEmail = async () => {
+    setSavingEmail(true);
+    setEmailMsg(null);
+    try {
+      const nonEmailPids = threepids.filter((p) => p.medium !== "email");
+      const newPids = emailInput.trim()
+        ? [...nonEmailPids, { medium: "email", address: emailInput.trim() }]
+        : nonEmailPids;
+      await api.put(`/users/${encodeURIComponent(uid)}/threepids`, { threepids: newPids });
+      setThreepids(newPids);
+      setEmailMsg("Email updated");
+    } catch (err: unknown) {
+      setEmailMsg(err instanceof Error ? err.message : "Failed to update email");
+    } finally {
+      setSavingEmail(false);
+    }
+  };
+
+  const handleResetCrossSigning = async () => {
+    setCrossSigningOpen(false);
+    setCrossSigningResult(null);
+    try {
+      const result = await api.post<{ updatable_without_uia_before_ms: number }>(
+        `/users/${encodeURIComponent(uid)}/reset-cross-signing`
+      );
+      const expiry = new Date(result.updatable_without_uia_before_ms).toLocaleString();
+      setCrossSigningResult(`Cross-signing reset enabled. User can reset their digital identity without verification until ${expiry}.`);
+    } catch (err: unknown) {
+      setCrossSigningResult(err instanceof Error ? err.message : "Failed to allow cross-signing reset");
     }
   };
 
@@ -128,6 +177,24 @@ export default function UserDetail() {
               ))}
             </tbody>
           </table>
+          <div style={{ marginTop: 20, borderTop: "1px solid #eee", paddingTop: 16 }}>
+            <div style={{ fontWeight: 600, marginBottom: 8, fontSize: 14 }}>Email Address</div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input
+                type="email"
+                value={emailInput}
+                onChange={(e) => { setEmailInput(e.target.value); setEmailMsg(null); }}
+                placeholder="user@example.com"
+                style={{ padding: "6px 10px", border: "1px solid #ccc", borderRadius: 4, fontSize: 13, width: 280 }}
+              />
+              <button style={{ ...btnStyle, background: "#16213e", color: "#fff", border: "none" }} onClick={handleSaveEmail} disabled={savingEmail}>
+                {savingEmail ? "Saving..." : "Save Email"}
+              </button>
+            </div>
+            {emailMsg && (
+              <div style={{ marginTop: 6, fontSize: 13, color: emailMsg === "Email updated" ? "#16a34a" : "#dc3545" }}>{emailMsg}</div>
+            )}
+          </div>
           <div style={{ marginTop: 16, display: "flex", gap: 8 }}>
             {isBot && (
               <button
@@ -139,6 +206,13 @@ export default function UserDetail() {
               </button>
             )}
             <button
+              style={{ ...btnStyle, background: "#e67e22", color: "#fff", border: "none" }}
+              onClick={() => setCrossSigningOpen(true)}
+              disabled={!!user.deactivated}
+            >
+              Reset Digital Identity
+            </button>
+            <button
               style={{ ...btnStyle, background: "#dc3545", color: "#fff", border: "none" }}
               onClick={() => setDeactivateOpen(true)}
               disabled={!!user.deactivated}
@@ -146,6 +220,12 @@ export default function UserDetail() {
               Deactivate User
             </button>
           </div>
+          {crossSigningResult && (
+            <div style={{ marginTop: 12, background: "#fefce8", border: "1px solid #fde047", padding: "10px 14px", borderRadius: 4, fontSize: 13 }}>
+              {crossSigningResult}
+              <button style={{ ...btnStyle, marginLeft: 12, padding: "2px 8px" }} onClick={() => setCrossSigningResult(null)}>Dismiss</button>
+            </div>
+          )}
           {accessToken && (
             <div style={{ marginTop: 12, background: "#f0fdf4", border: "1px solid #86efac", padding: "10px 14px", borderRadius: 4, fontSize: 13 }}>
               <div style={{ fontWeight: 600, marginBottom: 4 }}>Access Token</div>
@@ -210,6 +290,14 @@ export default function UserDetail() {
         confirmLabel="Delete"
         onConfirm={handleDeleteDevice}
         onCancel={() => setDeleteDeviceId(null)}
+      />
+      <ConfirmDialog
+        open={crossSigningOpen}
+        title="Reset Digital Identity"
+        message={`Allow ${uid} to reset their digital identity (cross-signing keys) without verification? They will need to open Element and complete the reset themselves.`}
+        confirmLabel="Allow Reset"
+        onConfirm={handleResetCrossSigning}
+        onCancel={() => setCrossSigningOpen(false)}
       />
     </div>
   );
